@@ -1,6 +1,4 @@
-[Download compatibility release v2.7.4](https://github.com/TheNINJALLO/endstone-daily-login/releases/tag/v2.7.4).
-
-> Compatibility release **2.7.4** targets **Endstone 0.11.16 / BDS 1.26.65.1**, protocol **2225**, Python **3.11+**. This release contains the SDK compatibility update; existing local feature drafts are retained separately.
+> Compatibility build **2.7.5** targets **Endstone 0.11.17 / BDS 1.26.70.3**, protocol **2259**. Use the matching **BlockData 0.6.11**, **Enchantment 1.1.9** and **WorldChunks 0.3.6** bundles where applicable. API level remains **0.11**. Preserve configuration and player data; historical validation below refers to its original builds.
 
 <!-- endstone-professional-header:start -->
 <p align="center">
@@ -13,9 +11,9 @@
 </p>
 
 <p align="center">
-  <img alt="Endstone 0.11.14" src="https://img.shields.io/badge/Endstone-0.11.14-52b7a8?style=flat-square">
+  <img alt="Endstone 0.11.17" src="https://img.shields.io/badge/Endstone-0.11.17-52b7a8?style=flat-square">
   <img alt="API 0.11" src="https://img.shields.io/badge/API-0.11-63b8ff?style=flat-square">
-  <img alt="BDS 1.26.52.3" src="https://img.shields.io/badge/BDS-1.26.52.3-8b7dff?style=flat-square">
+  <img alt="BDS 1.26.65.1" src="https://img.shields.io/badge/BDS-1.26.65.1-8b7dff?style=flat-square">
   <img alt="Python >=3.11" src="https://img.shields.io/badge/Python-%3E=3.11-3776AB?style=flat-square&amp;logo=python&amp;logoColor=white">
 </p>
 
@@ -61,14 +59,14 @@ Daily login rewards plugin for Endstone Minecraft Bedrock servers. This release 
 | Endstone API | `0.11` |
 | Bedrock Dedicated Server | `1.26.52.3` |
 | Python | `>=3.11` |
-| Plugin release | `v2.7.2` |
+| Plugin release | `v2.7.3` |
 
 ## Install
 
 Download the wheel from the matching GitHub release:
 
 ```bash
-gh release download v2.7.2 --repo TheNINJALLO/endstone-daily-login --pattern "*.whl"
+gh release download v2.7.3 --repo TheNINJALLO/endstone-daily-login --pattern "*.whl"
 ```
 
 Copy the downloaded wheel into the server's `plugins/` directory, remove any older wheel for the same plugin, and restart Endstone.
@@ -137,6 +135,14 @@ export ENDSTONE_DAILY_LOGIN_WEB_PASSWORD="replace-with-a-long-random-password"
 ```
 
 The dashboard remains disabled when `ENDSTONE_DAILY_LOGIN_WEB_PASSWORD` is unset.
+
+An unset dashboard password is informational. If port `25689` is occupied, the dashboard logs a warning while daily rewards remain enabled. Stopping or reloading the plugin closes its dashboard listener before another start.
+
+### Saved data and startup recovery
+
+Player data is saved by atomically replacing complete JSON files. The previous complete save is kept as `daily_login_data.json.bak` beside the main file. Startup accepts Windows JSON encodings and recovers the backup if the main file is unreadable. Recovery is reported in the server log.
+
+If both files are unreadable, Daily Login stops loading and reports the exact paths. The original files remain untouched; restore a valid save before restarting the plugin. It does not silently reset players' claims and streaks.
 
 ## Commands
 

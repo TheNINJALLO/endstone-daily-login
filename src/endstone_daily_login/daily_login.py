@@ -24,7 +24,7 @@ class DailyLoginPlugin(Plugin):
     
     # Plugin metadata
     
-    version = "2.7.4"
+    version = "2.7.5"
     description = "Daily login rewards with streak tracking"
     authors = ["LEEFY", "Endstone Port"]
     
@@ -61,7 +61,7 @@ class DailyLoginPlugin(Plugin):
         """Called when the plugin is enabled."""
         # Initialize database
         data_folder = Path(self.data_folder)
-        self.db = Database(data_folder, "daily_login_data.json")
+        self.db = Database(data_folder, "daily_login_data.json", logger=self.logger)
         
         # Register event listeners
         self.register_events(self)
@@ -73,7 +73,7 @@ class DailyLoginPlugin(Plugin):
             if self.web_server.start():
                 self.logger.info("Web UI available at http://0.0.0.0:25689")
         except Exception as e:
-            self.logger.error(f"Failed to start web server: {e}")
+            self.logger.warning(f"Web dashboard unavailable; daily rewards remain enabled: {e}")
         
         self.logger.info("Daily Login plugin enabled!")
         self.logger.info(f"Data folder: {data_folder}")
@@ -84,8 +84,12 @@ class DailyLoginPlugin(Plugin):
         if self.web_server:
             try:
                 self.web_server.stop()
-            except Exception:
-                pass
+            except Exception as e:
+                self.logger.warning(f"Failed to stop Daily Login web dashboard: {e}")
+            finally:
+                self.web_server = None
+        self._interact_cooldowns.clear()
+        self._hit_cooldowns.clear()
         self.logger.info("Daily Login plugin disabled!")
     
     # ========== Command Handling ==========

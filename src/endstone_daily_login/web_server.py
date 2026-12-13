@@ -313,29 +313,47 @@ class WebServer:
         self.server: Optional[HTTPServer] = None
         self.thread: Optional[threading.Thread] = None
         
-        # Set up handler with plugin reference
-        DailyLoginAPIHandler.plugin = plugin
-        DailyLoginAPIHandler.static_dir = Path(__file__).parent / "static"
+        # A reload or another instance must not replace a running server's plugin.
+        self.handler = type("DailyLoginAPIHandler", (DailyLoginAPIHandler,), {
+            "plugin": plugin,
+            "static_dir": Path(__file__).parent / "static",
+        })
     
     def start(self):
         """Start the web server in a background thread."""
+        if self.server is not None and self.thread is not None and self.thread.is_alive():
+            return True
         if not WEB_PASSWORD:
-            self.plugin.logger.warning(
-                "Web UI disabled: set ENDSTONE_DAILY_LOGIN_WEB_PASSWORD before starting Endstone."
+            self.plugin.logger.info(
+                "Web UI disabled: ENDSTONE_DAILY_LOGIN_WEB_PASSWORD is unset. Daily rewards remain enabled."
             )
             return False
         try:
-            self.server = HTTPServer(("0.0.0.0", self.port), DailyLoginAPIHandler)
+            self.server = HTTPServer(("0.0.0.0", self.port), self.handler)
             self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
             self.thread.start()
             self.plugin.logger.info(f"Web UI started on http://0.0.0.0:{self.port}")
             return True
         except Exception as e:
-            self.plugin.logger.error(f"Failed to start web server: {e}")
+            if self.server is not None:
+                self.server.server_close()
+            self.server = None
+            self.thread = None
+            self.plugin.logger.warning(
+                f"Web dashboard could not start on port {self.port}: {e}. "
+                "Daily rewards remain enabled. Check whether another server is using this port."
+            )
             return False
     
     def stop(self):
         """Stop the web server."""
         if self.server:
-            self.server.shutdown()
+            try:
+                if self.thread is not None and self.thread.is_alive():
+                    self.server.shutdown()
+                    self.thread.join(timeout=5)
+            finally:
+                self.server.server_close()
+                self.server = None
+                self.thread = None
             self.plugin.logger.info("Web UI stopped")

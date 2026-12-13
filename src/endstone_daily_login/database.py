@@ -4,7 +4,10 @@ Provides JSON-based persistent storage, replacing the JavaScript dynamic propert
 """
 
 import json
+import logging
 import os
+import tempfile
+from copy import deepcopy
 from pathlib import Path
 from typing import Any, Optional, Iterator
 from threading import Lock
@@ -16,7 +19,7 @@ class Database:
     Thread-safe with automatic file persistence.
     """
     
-    def __init__(self, data_folder: Path, filename: str = "data.json"):
+    def __init__(self, data_folder: Path, filename: str = "data.json", logger=None):
         """
         Initialize the database.
         
@@ -26,31 +29,71 @@ class Database:
         """
         self._data_folder = Path(data_folder)
         self._filepath = self._data_folder / filename
+        self._backup_path = self._filepath.with_suffix(self._filepath.suffix + ".bak")
+        self._logger = logger if logger is not None else logging.getLogger("DailyLogin")
         self._cache: dict[str, Any] = {}
         self._lock = Lock()
         self._load()
     
     def _load(self) -> None:
-        """Load data from the JSON file."""
-        if self._filepath.exists():
+        """Load validated data, recovering a previous complete save when possible."""
+        with self._lock:
+            self._data_folder.mkdir(parents=True, exist_ok=True)
             try:
-                with open(self._filepath, 'r', encoding='utf-8') as f:
-                    self._cache = json.load(f)
-            except (json.JSONDecodeError, IOError):
-                self._cache = {}
-        else:
-            self._cache = {}
-    
-    def _save(self) -> None:
-        """Save data to the JSON file."""
-        # Ensure directory exists
-        self._data_folder.mkdir(parents=True, exist_ok=True)
-        
+                data = self._read_data(self._filepath)
+            except (OSError, ValueError, UnicodeError) as error:
+                if isinstance(error, FileNotFoundError) and not self._backup_path.exists():
+                    self._cache = {}
+                    return
+                try:
+                    data = self._read_data(self._backup_path)
+                except (OSError, ValueError, UnicodeError) as backup_error:
+                    raise RuntimeError(
+                        f"Cannot load Daily Login data from {self._filepath}: {error}. "
+                        f"No readable backup at {self._backup_path}. "
+                        "Existing data was preserved; restore a valid JSON object before starting Daily Login."
+                    ) from backup_error
+                self._logger.warning(
+                    f"Recovered Daily Login data from {self._backup_path}; "
+                    f"could not read {self._filepath}: {error}"
+                )
+            self._cache = data
+
+    @staticmethod
+    def _read_data(path: Path) -> dict[str, Any]:
+        # json.loads(bytes) accepts UTF-8/16/32, including Windows editor BOMs.
+        data = json.loads(path.read_bytes())
+        if not isinstance(data, dict):
+            raise ValueError("The database must contain a JSON object")
+        return data
+
+    @staticmethod
+    def _atomic_write(path: Path, contents: str) -> None:
+        temporary = None
         try:
-            with open(self._filepath, 'w', encoding='utf-8') as f:
-                json.dump(self._cache, f, indent=2, ensure_ascii=False)
-        except IOError as e:
-            print(f"[DailyLogin] Error saving database: {e}")
+            with tempfile.NamedTemporaryFile(
+                mode='w', encoding='utf-8', dir=path.parent,
+                prefix=f".{path.name}.", suffix=".tmp", delete=False,
+            ) as file:
+                temporary = Path(file.name)
+                file.write(contents)
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(temporary, path)
+        finally:
+            if temporary is not None and temporary.exists():
+                temporary.unlink()
+    
+    def _save(self, data: dict[str, Any]) -> None:
+        """Replace complete files only; propagate failures instead of losing data."""
+        contents = json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False)
+        self._data_folder.mkdir(parents=True, exist_ok=True)
+        if self._filepath.exists() or self._backup_path.exists():
+            # Back up known-good memory, including after recovery from a damaged main file.
+            previous = json.dumps(self._cache, indent=2, ensure_ascii=False, allow_nan=False)
+            self._atomic_write(self._backup_path, previous)
+        self._atomic_write(self._filepath, contents)
+        self._cache = data
     
     def get(self, key: str, default: Any = None) -> Any:
         """
@@ -64,7 +107,7 @@ class Database:
             The stored value or default
         """
         with self._lock:
-            return self._cache.get(key, default)
+            return deepcopy(self._cache.get(key, default))
     
     def set(self, key: str, value: Any) -> "Database":
         """
@@ -78,8 +121,9 @@ class Database:
             Self for chaining
         """
         with self._lock:
-            self._cache[key] = value
-            self._save()
+            data = self._cache.copy()
+            data[key] = deepcopy(value)
+            self._save(data)
         return self
     
     def delete(self, key: str) -> bool:
@@ -94,8 +138,9 @@ class Database:
         """
         with self._lock:
             if key in self._cache:
-                del self._cache[key]
-                self._save()
+                data = self._cache.copy()
+                del data[key]
+                self._save(data)
                 return True
             return False
     
@@ -115,8 +160,7 @@ class Database:
     def clear(self) -> None:
         """Clear all data."""
         with self._lock:
-            self._cache = {}
-            self._save()
+            self._save({})
     
     @property
     def size(self) -> int:
@@ -132,12 +176,12 @@ class Database:
     def values(self) -> list[Any]:
         """Get all values."""
         with self._lock:
-            return list(self._cache.values())
+            return deepcopy(list(self._cache.values()))
     
     def entries(self) -> list[tuple[str, Any]]:
         """Get all key-value pairs."""
         with self._lock:
-            return list(self._cache.items())
+            return deepcopy(list(self._cache.items()))
     
     def foreach(self, func: callable) -> None:
         """
@@ -146,14 +190,12 @@ class Database:
         Args:
             func: Function taking (value, key, db) arguments
         """
-        with self._lock:
-            for key, value in self._cache.items():
-                func(value, key, self)
+        for key, value in self.entries():
+            func(value, key, self)
     
     def __iter__(self) -> Iterator[tuple[str, Any]]:
         """Iterate over entries."""
-        with self._lock:
-            return iter(list(self._cache.items()))
+        return iter(self.entries())
     
     def __contains__(self, key: str) -> bool:
         """Support 'in' operator."""
